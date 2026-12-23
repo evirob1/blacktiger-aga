@@ -49,13 +49,11 @@ ECLOCK = 709379                     # CIA timers (PAL)
 TICK_YM = 199 * 72 / 3579545       # the sound program's tempo: its timer A (4.0027 ms),
 TICK_CIA = round(TICK_YM * ECLOCK)  # which every key on falls on; trk_play.s's timer
 TICK = TICK_CIA / ECLOCK
-NCH = int(os.environ.get("BT_TRK_NCH", "4"))
-BUDGET = int(os.environ.get("BT_TRK_BUDGET", str(20 * 1024)))   # combined samples, bytes
-ONE_SHOT = float(os.environ.get("BT_TRK_ONESHOT", "0.15"))   # gone within this: kept whole (else a loop and a fade)
-MAX_LOOP = float(os.environ.get("BT_TRK_LOOP", "0.2"))      # (s)
-BAND = int(os.environ.get("BT_TRK_BAND", "2"))              # octaves a sample covers
-MERGE_MINOR = os.environ.get("BT_TRK_MERGEMINOR") == "1"
-EXACT_ENV = os.environ.get("BT_TRK_EXACTENV") == "1"
+NCH = 4
+BUDGET = 20 * 1024                  # combined samples, bytes
+ONE_SHOT = 0.15                     # (s) gone within this: kept whole (else a loop and a fade)
+MAX_LOOP = 0.2                      # (s)
+BAND = 2                            # octaves a sample covers
 TL_DB = 0.75
 
 # The tunes: command -> (seconds of it, loop start, loop length) or a tune
@@ -230,8 +228,6 @@ class Instruments:
         self.share = {}
         for k in sorted(cnt, key=lambda k: -cnt[k]):
             self.share.setdefault((k[0], k[2]), k)
-        if os.environ.get("BT_TRK_NOSHARE") == "1":
-            self.share = {}
         self.freqs = {}
         for n in all_notes:
             k = self.base(n.key)
@@ -246,7 +242,7 @@ class Instruments:
     def bkey(self, key):
         """(the sample's identity: the key without the levels when shared)"""
         b = self.base(key)
-        return (b[0], b[2]) if self.share else b
+        return b[0], b[2]
 
     def ikey(self, n):
         base = self.base(n.parts[0][0])
@@ -504,7 +500,7 @@ def final_notes(ns, inst, accepted):
             tmp = Note()
             tmp.__dict__.update(A.__dict__)
             tmp.parts = list(A.parts) + [part]
-            if inst.ikey(tmp) in accepted or (MERGE_MINOR and B.minor):
+            if inst.ikey(tmp) in accepted:
                 A.parts = tmp.parts
                 gone.add(id(B))
     return [n for n in ns if id(n) not in gone]
@@ -733,31 +729,9 @@ def render_player(pl, seconds, rate=28000):
             else:
                 ll = L - loop
                 vals = data[np.where(idx >= L, loop + (idx - loop) % ll, idx)]
-            if EXACT_ENV:               # (analysis: the prototype's exact envelope)
-                import importlib.util
-                global _conv
-                if "_conv" not in globals():
-                    spec = importlib.util.spec_from_file_location("conv", os.environ["BT_CONV"])
-                    _conv = importlib.util.module_from_spec(spec)
-                    src = open(os.environ["BT_CONV"]).read().split("def main")[0]
-                    exec(compile(src, "conv", "exec"), _conv.__dict__)
-                tt = (pl.tick - 1 - ch["start"]) * TICK
-                base = rec["base"]
-                g = _conv.env_curve(base, pre["fnum"], pre["block"], (ch["t1"] - ch["start"]) * TICK, np.array([tt]))[0]
-                fr, br = model.Sample.note(rec["f_ref"])
-                tau = tt * (PAL / per) / SRATE
-                if rec["loop"] is not None:
-                    tau = min(tau, rec["loop"] / SRATE)
-                gs = _conv.env_curve(base, fr, br, 1e9, np.array([tau]))[0]
-                ratio = g / gs if gs > 1e-4 else 0.0
-                at = ch["lvl"] + rec["att"]
-                vol = min(64, ATT_VOL[at] * ratio) if at < 128 else 0
-            else:
-                at = ch["lvl"] + rec["att"] + (ch["rel"] >> 8)
-                vol = ATT_VOL[at] if at < 128 else 0
+            at = ch["lvl"] + rec["att"] + (ch["rel"] >> 8)
+            vol = ATT_VOL[at] if at < 128 else 0
             out[c, a:b] = vals / 127 * vol / 64
-    if NCH != 4:
-        return out.sum(axis=0), out.sum(axis=0)
     return out[0] + out[3], out[1] + out[2]
 
 
@@ -819,14 +793,14 @@ def _single(n):
 
 
 def load_logs():
-    cache = os.path.join(sound_check.B, "tunes.pickle")
+    cache = os.path.join(sound_check.B, "tunes2.pickle")
     src = [os.path.join(ROOT, f) for f in ("data/sound_entries.txt", "src/sound.s", "tools/z80/translate.py")]
     if os.path.exists(cache) and all(os.path.getmtime(cache) > os.path.getmtime(f) for f in src):
-        logs = pickle.load(open(cache, "rb"))
-        if set(logs) >= set(TUNES):
+        made, logs = pickle.load(open(cache, "rb"))
+        if made == TUNES:                   # (captured for these lengths)
             return logs
     logs = capture(sorted(TUNES))
-    pickle.dump(logs, open(cache, "wb"))
+    pickle.dump((TUNES, logs), open(cache, "wb"))
     return logs
 
 

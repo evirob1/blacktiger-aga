@@ -72,8 +72,8 @@ VO_NPRI		rs.w	1		; priority
 VO_SIZE		rs.b	0
 
 	rsreset				; a channel
-TC_MODE		rs.b	1		; 0: music (or idle), 2: an effect
-TC_STATE	rs.b	1		; 0 off, 1 given a note (starts next tick), 2 started, 3 playing
+TC_MODE		rs.b	1		; 0: music (or idle), 2: an effect, 3: one about to start
+TC_STATE	rs.b	1		; (an effect to start: ticks until then) 0 off, 1 given a note (starts next tick), 2 started, 3 playing
 TC_LVL		rs.b	1
 TC_ONE		rs.b	1		; a one-shot sample
 TC_SMP		rs.l	1
@@ -135,7 +135,7 @@ trk_init:
 	move.l	a1,$70(a0)
 	lea	trk_lev6(pc),a1
 	move.l	a1,$78(a0)
-	move.w	#$0780,INTREQ(a6)	; (the channels' interrupts: as effects start)
+	move.w	#$0780,INTREQ(a6)	; (their interrupts: as effects start)
 	move.b	#$7f,CIAB_ICR		; CIA-B: timer A only, continuous
 	tst.b	CIAB_ICR
 	move.b	#0,CIAB_CRA
@@ -180,12 +180,19 @@ trk_tick:
 	bsr	trk_read
 	lea	VO_SIZE(a3),a3
 	dbf	d7,.lv
-.chans	lea	TV_CHANS(a4),a5		; the channels: start, loop, fade
+.chans	lea	TV_CHANS(a4),a5		; the channels: start, loop, fade (ch_*: d0-d2,
+					; a0-a1 not kept)
 	lea	AUD0LC(a6),a2
 	moveq	#0,d7			; channel
 .ch	tst.b	TC_MODE(a5)
-	bne	.chn			; (an effect's)
-	move.b	TC_STATE(a5),d0
+	beq.s	.mus
+	cmp.b	#3,TC_MODE(a5)		; an effect's: about to start?
+	bne.s	.chn
+	subq.b	#1,TC_STATE(a5)
+	bne.s	.chn
+	bsr	trk_fx_start
+	bra.s	.chn
+.mus	move.b	TC_STATE(a5),d0
 	beq	.chn
 	cmp.b	#1,d0
 	bne.s	.st2
@@ -204,11 +211,11 @@ trk_tick:
 	beq	.x
 	clr.b	TV_NNEW(a4)
 	lea	TV_VOICES(a4),a3
+	move.w	TV_POS(a4),d6
 	moveq	#6-1,d7
-.nv	tst.b	VO_DONE(a3)
+.nv	cmp.w	VO_NT0(a3),d6
 	bne.s	.nn
-	move.w	VO_NT0(a3),d0
-	cmp.w	TV_POS(a4),d0
+	tst.b	VO_DONE(a3)
 	bne.s	.nn
 	bsr	trk_take		; (in order of priority; a later one of the
 	bsr	trk_read		; same after an earlier)
@@ -397,7 +404,6 @@ trk_give:
 ; a5 = channel (given a note last tick), a2 = its registers, d7 = its number:
 ; start it
 ch_start:
-	movem.l	d0-d1/a0-a1,-(sp)
 	move.l	TC_SMP(a5),a0
 	move.l	TC_PRE(a5),a1
 	move.l	TV_BANK(a4),d0
@@ -416,12 +422,10 @@ ch_start:
 	bset	d7,d0
 	move.w	d0,DMACON(a6)
 	move.b	#2,TC_STATE(a5)
-	movem.l	(sp)+,d0-d1/a0-a1
 	rts
 
 ; the first pass started: its loop, or silence after it
 ch_loop:
-	movem.l	d0/a0,-(sp)
 	move.l	TC_SMP(a5),a0
 	tst.b	TC_ONE(a5)
 	bne.s	.one
@@ -437,12 +441,10 @@ ch_loop:
 	move.l	a0,(a2)
 	move.w	#1,4(a2)
 .x	move.b	#3,TC_STATE(a5)
-	movem.l	(sp)+,d0/a0
 	rts
 
-; a playing channel's fade this tick, then its volume
+; a playing channel's fade this tick, then its volume if that changed it
 ch_fade:
-	movem.l	d0-d3/a0-a1,-(sp)
 	move.l	TC_SMP(a5),a0
 	move.l	TC_PRE(a5),a1
 	move.w	TV_TICK(a4),d1
@@ -452,43 +454,45 @@ ch_fade:
 	moveq	#0,d0			; released: the release, by block
 	move.b	TP_BLOCK(a1),d0
 	move.w	TS_REL(a0,d0.w*2),d0
-	bra.s	.add
+	add.w	d0,TC_REL(a5)
+	bvs.s	.off			; (gone: the channel is off)
+	bsr.s	ch_volume
+	tst.b	TC_ONE(a5)
+	bne.s	.one
+	rts
 .held	tst.b	TC_ONE(a5)		; held, in the loop: decay, then sustain
-	bne.s	.none
+	bne.s	.one
 	sub.w	TC_START(a5),d1
 	cmp.w	TC_LOOPT(a5),d1
-	blo.s	.none
+	blo.s	.x
 	move.w	TC_FADED(a5),d0
 	cmp.w	TS_TOTAL(a0),d0
 	bhs.s	.sus
 	move.w	TS_DR(a0),d0
-	bsr	trk_eg
+	bsr.s	trk_eg
 	add.w	d0,TC_FADED(a5)
 	bvc.s	.add
 	move.w	#$7fff,TC_FADED(a5)
 	bra.s	.add
 .sus	move.w	TS_SR(a0),d0
-	bsr	trk_eg
-.add	add.w	d0,TC_REL(a5)
-	bvc.s	.none
+	bsr.s	trk_eg
+.add	tst.w	d0
+	beq.s	.x
+	add.w	d0,TC_REL(a5)
+	bvc.s	ch_volume
 	move.w	#$7fff,TC_REL(a5)
-.none	tst.b	TC_ONE(a5)		; a one-shot played to its end: off
-	beq.s	.v
-	move.w	TV_TICK(a4),d1
+	bra.s	ch_volume
+.one	move.w	TV_TICK(a4),d1		; a one-shot played to its end: off
 	sub.w	TC_START(a5),d1
 	cmp.w	TC_ENDT(a5),d1
-	blo.s	.v
-	clr.b	TC_STATE(a5)
+	blo.s	.x
+.off	clr.b	TC_STATE(a5)
 	clr.w	8(a2)
-	bra.s	.x
-.v	bsr	ch_volume
-.x	movem.l	(sp)+,d0-d3/a0-a1
-	rts
+.x	rts
 
-; a5 = channel, a2 = its registers: AUDxVOL from its level and fades
+; a5 = channel, a0 = its sample, a2 = its registers: AUDxVOL from its level
+; and fades
 ch_volume:
-	movem.l	d0-d1/a0,-(sp)
-	move.l	TC_SMP(a5),a0
 	moveq	#0,d0
 	move.b	TC_LVL(a5),d0
 	moveq	#0,d1
@@ -499,19 +503,16 @@ ch_volume:
 	add.w	d1,d0
 	cmp.w	#128,d0
 	bhs.s	.zero
-	lea	att_vols(pc),a0
-	move.b	(a0,d0.w),d0
+	move.b	att_vols(pc,d0.w),d0
 	move.w	d0,8(a2)
-	movem.l	(sp)+,d0-d1/a0
 	rts
 .zero	clr.w	8(a2)
-	movem.l	(sp)+,d0-d1/a0
 	rts
 
 ; d0.w = an envelope rate code (rate without key scaling << 8 | key
 ; scaling), a1 = the preset -> d0.w = its step this tick (1/256 TL steps)
+; (d1, d2 not kept)
 trk_eg:
-	movem.l	d1-d2,-(sp)
 	moveq	#0,d1
 	move.w	d0,d1
 	lsr.w	#8,d1
@@ -528,10 +529,8 @@ trk_eg:
 	bls.s	.r
 	moveq	#63,d1
 .r	move.w	trk_eg_steps(pc,d1.w*2),d0
-	movem.l	(sp)+,d1-d2
 	rts
 .zero	moveq	#0,d0
-	movem.l	(sp)+,d1-d2
 	rts
 ; per envelope rate: its step per tick (1/256 TL steps; tracker.py EG_STEPS)
 trk_eg_steps:
@@ -861,27 +860,47 @@ trk_fx_channel:
 .got	movem.l	(sp)+,d1-d2/d4/a0/a2
 	rts
 
-; d3 = channel, a5 = its effect's record: the channel plays effects (its
-; music note stops; the first half filled, DMA started: its interrupt from
-; now on fills the halves)
+; d3 = channel: it plays effects from now on. Its music note stops, and the
+; effect starts in the tick after next (trk_fx_start): Paula stops a channel
+; only at the end of the word it plays - with DMA on again before that, the
+; note would go on (up to a pass of its loop) and the effect come late
 trk_fx_on:
-	movem.l	d0-d7/a0-a6,-(sp)
-	lea	trk_vars(pc),a4
-	lea	TV_CHANS(a4),a0
+	movem.l	d0/a0,-(sp)
+	lea	trk_vars+TV_CHANS(pc),a0
 	move.w	d3,d0
 	mulu.w	#TC_SIZE,d0
 	add.l	d0,a0
-	cmp.b	#2,TC_MODE(a0)
-	beq	.x			; (already)
-	move.b	#2,TC_MODE(a0)
-	clr.b	TC_STATE(a0)
-	lea	CUSTOM,a6
+	tst.b	TC_MODE(a0)
+	bne.s	.x			; (already)
+	move.b	#3,TC_MODE(a0)
+	move.b	#2,TC_STATE(a0)
 	moveq	#1,d0
 	lsl.w	d3,d0
-	move.w	d0,DMACON(a6)		; DMA off
+	move.w	d0,CUSTOM+DMACON	; DMA off, silent
+	lea	CUSTOM+AUD0LC,a0
 	move.w	d3,d0
 	lsl.w	#4,d0
-	lea	AUD0LC(a6,d0.w),a1
+	clr.w	8(a0,d0.w)
+.x	movem.l	(sp)+,d0/a0
+	rts
+
+; (in the tick) a5 = a channel stopped for its effect, a2 = its registers, d7
+; = its number: the effect starts - the first half filled, DMA on, its
+; interrupt from now on fills the halves
+trk_fx_start:
+	movem.l	d0-d7/a0-a5,-(sp)
+	move.l	a5,a0
+	move.l	a2,a1
+	move.w	d7,d3
+	lea	fx_vars+FV_CHAN(pc),a5
+	move.w	d3,d0
+	mulu.w	#FC_SIZE,d0
+	add.l	d0,a5
+	tst.l	FC_PTR(a5)		; (stopped before it started: back to the music)
+	bne.s	.go
+	clr.b	TC_MODE(a0)
+	bra.s	.x
+.go	move.b	#2,TC_MODE(a0)
 	move.l	TV_FXBUF(a4),a3		; its halves: 2 x FX_CHUNK
 	move.w	d3,d0
 	mulu.w	#2*FX_CHUNK,d0
@@ -889,26 +908,27 @@ trk_fx_on:
 	move.l	a3,(a1)
 	move.w	#FX_CHUNK/2,4(a1)
 	move.w	#FX_PERIOD,6(a1)
-	lea	trk_fxhalf(pc),a2	; (half 0 plays first: filled now)
-	clr.b	(a2,d3.w)
 	move.l	TV_FXBANK(a4),a2
 	lea	FX_COUNT*FX_REC(a2),a2
 	movem.l	d3/a1,-(sp)
-	bsr	fx_fill
+	bsr	fx_fill			; (half 0 plays first: filled now)
 	movem.l	(sp)+,d3/a1
 	move.w	d5,8(a1)
-	lea	trk_fxhalf(pc),a2	; (its volume, as the interrupt sets it when
-	move.b	d5,8(a2,d3.w)		; the half starts)
-	tst.b	d5
+	lea	trk_fxhalf(pc),a2
+	clr.b	(a2,d3.w)
+	move.b	d5,8(a2,d3.w)		; (its volume, as the interrupt sets it when
+	tst.b	d5			; the half starts)
 	seq	4(a2,d3.w)
+	move.w	#$0080,d0		; its interrupt: not the one the music left
+	lsl.w	d3,d0			; pending - it would be taken for the start of
+	move.w	d0,INTREQ(a6)		; the first half
+	move.w	d0,INTREQ(a6)
+	or.w	#$8000,d0
+	move.w	d0,INTENA(a6)
 	move.w	#$8000,d0
 	bset	d3,d0
 	move.w	d0,DMACON(a6)
-	move.w	#$0080,d0		; its interrupt (the first: as it starts)
-	lsl.w	d3,d0
-	or.w	#$8000,d0
-	move.w	d0,INTENA(a6)
-.x	movem.l	(sp)+,d0-d7/a0-a6
+.x	movem.l	(sp)+,d0-d7/a0-a5
 	rts
 
 ; level 4: a channel playing effects starts a half - the other one is filled
@@ -954,8 +974,8 @@ trk_aud:
 	lea	TV_CHANS(a4),a3
 	move.w	d3,d0
 	mulu.w	#TC_SIZE,d0
-	clr.b	TC_MODE(a3,d0.w)
 	clr.b	TC_STATE(a3,d0.w)
+	clr.b	TC_MODE(a3,d0.w)	; (last: the tick can come in between)
 	bra.s	.n
 .play	moveq	#0,d0			; the half starting: its volume
 	move.b	8(a2,d3.w),d0

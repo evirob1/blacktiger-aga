@@ -1,20 +1,20 @@
 """Pack the disk builder (tools/make_disk.py) into one program for this OS,
 with what the build needs ready built inside it: vasm (the assembler, from
-its source), the sound program's 68k emulator (Musashi + tools/harness/
+an earlier release's builder: VASM_FROM), the sound program's 68k emulator (Musashi + tools/harness/
 sound_sim.c) and ymfm's renderer (tools/sound/ym_render.cpp). Nothing of the
 game's ROMs goes in: the program makes the disk from the user's ROM set.
 
 Needs: Python 3 with numpy and pyinstaller, a C / C++ compiler (gcc, g++;
-on Windows MinGW), make, git and network access (the sources).
+on Windows MinGW), git and network access (the sources).
 
 usage: python tools/package/build_builder.py   ->  dist/make_disk[.exe]
 """
 import glob
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,10 +22,15 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 WORK = os.path.join(ROOT, "build", "package")
 BIN = os.path.join(WORK, "bin")
 EXE = ".exe" if os.name == "nt" else ""
-# vasm's source: its home, else a mirror on GitHub (the home is sometimes down)
-VASM_URLS = ["http://sun.hasenbraten.de/vasm/release/vasm.tar.gz",
-             "https://sun.hasenbraten.de/vasm/release/vasm.tar.gz"]
-VASM_GIT = "https://github.com/mbitsnbites/vasm-mirror.git"
+# vasm: its source is no longer public (its author sends it on request; there
+# is no macOS binary), so it is taken, as it is, out of an earlier release's
+# builder - vasm 2.0f, which every release so far was made with
+VASM_FROM = "https://github.com/Evirob1/blacktiger-aga/releases/download/v0.3/"
+VASM_BUILDERS = {               # sys.platform: (builder, its SHA-256)
+    "win32": ("make_disk-windows.exe", "7c734882a7c38718eb47cc8694471247b28466c46773cc63a5abe228439d1608"),
+    "darwin": ("make_disk-macos", "835a2d93c872e03744519621b1c2661c5c0a6abb727e4f4d9dd0f07430653807"),
+    "linux": ("make_disk-linux", "791214861ae59189edaf31e7e0a58bd1f4191595481b975e97e0f1caea4485d4"),
+}
 
 
 def run(cmd, **kw):
@@ -39,34 +44,28 @@ def run(cmd, **kw):
 
 
 def vasm():
-    src = os.path.join(WORK, "vasm")
-    if not os.path.exists(os.path.join(src, "Makefile")):
-        tgz = os.path.join(WORK, "vasm.tar.gz")
-        got = False
-        for url in VASM_URLS:
-            try:
-                urllib.request.urlretrieve(url, tgz)
-                with tarfile.open(tgz) as t:
-                    t.extractall(WORK)
-                got = True
-                break
-            except (OSError, tarfile.TarError) as e:
-                print("vasm from %s: %s" % (url, e))
-        if not got:
-            try:
-                run(["git", "clone", "-q", "--depth", "1", VASM_GIT, src])
-                got = True
-            except (OSError, RuntimeError) as e:
-                print("vasm from %s: %s" % (VASM_GIT, e))
-        if not got:                         # (no network: the one installed, if any)
-            have = shutil.which("vasmm68k_mot" + EXE)
-            if not have:
-                raise SystemExit("vasm's source could not be fetched")
-            print("using the installed %s" % have)
-            shutil.copy(have, BIN)
-            return
-    run(["make", "CPU=m68k", "SYNTAX=mot"] + (["CC=gcc", "LD=gcc"] if os.name == "nt" else []), cwd=src)
-    shutil.copy(os.path.join(src, "vasmm68k_mot" + EXE), BIN)
+    """vasmm68k_mot into BIN: the one VASM names, else the earlier builder's."""
+    out = os.path.join(BIN, "vasmm68k_mot" + EXE)
+    if os.environ.get("VASM"):
+        shutil.copy(os.environ["VASM"], out)
+        return
+    from PyInstaller.archive.readers import CArchiveReader
+    name, sha = VASM_BUILDERS[sys.platform]
+    old = os.path.join(WORK, "v0.3-" + name)
+    if not os.path.exists(old) or sha256(old) != sha:
+        print("vasm: from", VASM_FROM + name)
+        urllib.request.urlretrieve(VASM_FROM + name, old)
+        if sha256(old) != sha:
+            raise SystemExit("%s is not the file expected" % name)
+    a = CArchiveReader(old)
+    entry = next(n for n in a.toc if n.replace("\\", "/") == "bin/vasmm68k_mot" + EXE)
+    with open(out, "wb") as f:
+        f.write(a.extract(entry))
+    os.chmod(out, 0o755)
+
+
+def sha256(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
 def sound_sim():

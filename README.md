@@ -46,7 +46,8 @@ You need:
   effects with ymfm (fetched with git, compiled with g++). Without them you get
   a silent disk.
 * **vasm** (`vasmm68k_mot`): either on your PATH or set `VASM` to its full path.
-  Windows binaries: http://sun.hasenbraten.de/vasm/ (Motorola syntax, m68k).
+  Windows and Linux binaries: https://sun.hasenbraten.de/vasm/ ("Last release
+  binaries", `vasmm68k_mot`).
 
 Then:
 
@@ -66,7 +67,8 @@ python tools/build_game.py --pal -> 50 Hz version
 ```
 
 The one-file builder: `python tools/package/build_builder.py` -> `dist/make_disk`
-(needs numpy, pyinstaller, gcc, g++, make and git; GitHub Actions builds it for
+(needs numpy, pyinstaller, gcc, g++ and git; vasm it takes from the v0.3
+builder; GitHub Actions builds it for
 Windows, macOS and Linux: `.github/workflows/builder.yml`).
 
 Memory: a stock A1200 (2 MB chip RAM) is enough: the game takes about 1.9 MB
@@ -81,7 +83,7 @@ second) and its 12 voices are mixed in software - music and effects, about a
 third of the CPU. **F9** switches the music on or off (off silences the tune
 playing; on starts with the next tune the game plays). On a stock A1200 there
 is neither the room nor the time for that. There the tunes play as notes
-straight on Paula's four channels (src/trk_play.s; about 1% of the CPU): made
+straight on Paula's four channels (src/trk_play.s; about 3% of the CPU): made
 at build time by tools/sound/tracker.py from the sound program's own output -
 its six FM voices, each note a sample of its instrument (rendered by ymfm,
 MAME's YM2203 emulation) at a period, faded as the chip's envelope would; a

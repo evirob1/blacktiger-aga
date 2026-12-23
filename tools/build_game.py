@@ -26,12 +26,14 @@ import lzpack  # noqa: E402
 PACKED = ["z80banks", "bgtiles", "chars", "sprites"]   # unpacked at boot
 
 
-def listing_symbol(lst, name):
-    for line in open(lst):
-        f = line.split()
-        if len(f) >= 2 and f[0] == name and f[1][:2] in ("A:", "E:"):
-            return int(f[1][2:], 16)
-    raise KeyError(name)
+def payload_sizes(data):
+    """The sizes at the payload's start (src/amiga_main.s): BSS, chip areas A
+    and B, the sound data, the effects, the effects without the optional
+    ones, the end of the BSS. (Not from vasm's listing: its format is not
+    the same in every version.)"""
+    if data[4:8] != b"BTGR":
+        raise SystemExit("the assembled game has no size table at its start (src/amiga_main.s)")
+    return [int.from_bytes(data[8 + 4 * i:12 + 4 * i], "big") for i in range(7)]
 
 
 def main():
@@ -126,10 +128,7 @@ def main():
     lst = os.path.join(out, "game.lst")
     build.assemble(os.path.join(ROOT, "src", "amiga_main.s"), payload,
                    incdir=out, extra=["-I" + os.path.join(ROOT, "src"), "-L", lst] + (["-DPAL=1"] if a.pal else []))
-    at = listing_symbol(lst, "bss_size")
-    data = open(payload, "rb").read()
-    bss, chipa, chipb, sound_size, fx_size, fx_lite = (int.from_bytes(data[at + 4 * i:at + 4 * i + 4], "big")
-                                                       for i in range(6))
+    bss, chipa, chipb, sound_size, fx_size, fx_lite, bss_end = payload_sizes(open(payload, "rb").read())
     trk_buf = 0
     if trk:
         for line in open(os.path.join(out, "trk_bank.i")):
@@ -137,7 +136,7 @@ def main():
             if f[:2] == ["TRK_BUF", "equ"]:
                 trk_buf = int(f[2])
     mkadf.build(boot, payload, bss, os.path.join(ROOT, "build", "blacktiger.adf"), chipa, chipb,
-                sound, sound_size, listing_symbol(lst, "bss_end"), fx, fx_size, fx_lite, trk, trk_buf)
+                sound, sound_size, bss_end, fx, fx_size, fx_lite, trk, trk_buf)
 
 
 if __name__ == "__main__":

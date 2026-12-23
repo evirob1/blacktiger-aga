@@ -30,13 +30,19 @@ static unsigned int z80mem_off, vars_off;
 static int irq_pending;
 /* Paula: each channel's DMA - a block from AUDxLC / LEN (latched as it
    starts, when the channel's interrupt comes: level 4), played at its period
-   (colour clocks: 4 68k cycles each); AUDxVOL as it is. BT_WAV=file records
+   (colour clocks: 4 68k cycles each); AUDxVOL as it is. DMA on: the block
+   is latched a line later. DMA off: the channel stops at the end of the word
+   it plays; on again before that, it goes on with its old block (counted as
+   a late stop: BT_AUDDBG). BT_WAV=file records
    what they play at WAV_RATE (0+3 left, 1+2 right) */
 static unsigned int aud_pending;          /* INTREQ bits 7-10 */
 static unsigned int aud_lc[4], aud_len[4], aud_per[4], aud_vol[4], dmacon, intena;
 static unsigned int aud_ptr[4], aud_n[4];  /* the block playing: start, bytes */
 static unsigned long long aud_t0[4];      /* ... when it started (68k cycles) */
 static int aud_run[4];
+static unsigned long long aud_start[4], aud_stop[4];   /* (0: none) when DMA starts / stops it */
+#define AUD_DELAY (227 * 4)
+static unsigned int n_aud_late, n_aud_stale;   /* late stops; interrupts enabled with an old one pending */
 static FILE *wav;
 static unsigned int wav_frames;
 #define WAV_RATE 28000
@@ -255,19 +261,26 @@ static void custom_write(unsigned int reg, unsigned int v)
         dmacon = v & 0x8000 ? dmacon | (v & 0x7fff) : dmacon & ~v;
         for (int c = 0; c < 4; c++) {
             int on = (dmacon & 0x200) && (dmacon & (1 << c));
-            if (on && !aud_run[c]) {            /* DMA on: the first block, its interrupt */
-                aud_run[c] = 1;
-                aud_ptr[c] = aud_lc[c];
-                aud_n[c] = (aud_len[c] ? aud_len[c] : 65536) * 2;
-                aud_t0[c] = T();
-                aud_pending |= 0x80 << c;
+            unsigned long long t = T();
+            if (aud_run[c] && aud_stop[c] && t >= aud_stop[c]) aud_run[c] = 0, aud_stop[c] = 0;
+            if (on && aud_run[c] && aud_stop[c]) { aud_stop[c] = 0; n_aud_late++; }
+            else if (on && !aud_run[c] && !aud_start[c]) aud_start[c] = t + AUD_DELAY;
+            if (!on) {
+                aud_start[c] = 0;
+                if (aud_run[c] && !aud_stop[c]) {
+                    unsigned long long w = 8ULL * (aud_per[c] ? aud_per[c] : 1);
+                    aud_stop[c] = aud_t0[c] + ((t > aud_t0[c] ? t - aud_t0[c] : 0) / w + 1) * w;
+                }
             }
-            if (!on) aud_run[c] = 0;
         }
         (void)old;
         set_ipl();
     }
-    if ((reg & 0x1fe) == 0x09a) { intena = v & 0x8000 ? intena | (v & 0x7fff) : intena & ~v; set_ipl(); }
+    if ((reg & 0x1fe) == 0x09a) {
+        if ((v & 0x8000) && (v & ~intena & aud_pending & 0x780)) n_aud_stale++;
+        intena = v & 0x8000 ? intena | (v & 0x7fff) : intena & ~v;
+        set_ipl();
+    }
     if ((reg & 0x1fe) == 0x09c && !(v & 0x8000)) {
         aud_pending &= ~(v & 0x780);
         if (v & 0x2000) ciab_pending = ciab_icr != 0;
@@ -451,6 +464,17 @@ void harness_hook(unsigned int pc)
     {
         unsigned long long t = T();
         for (int c = 0; c < 4; c++) {
+            if (aud_stop[c] && t >= aud_stop[c]) aud_run[c] = 0, aud_stop[c] = 0;
+            if (aud_start[c] && t >= aud_start[c]) {   /* the first block, its interrupt */
+                aud_run[c] = 1;
+                aud_ptr[c] = aud_lc[c];
+                aud_n[c] = (aud_len[c] ? aud_len[c] : 65536) * 2;
+                aud_t0[c] = aud_start[c];
+                aud_start[c] = 0;
+                aud_pending |= 0x80 << c;
+                set_ipl();
+                if (intena & (0x80 << c)) m68k_end_timeslice();
+            }
             if (!aud_run[c]) continue;
             unsigned long long per = aud_per[c] ? aud_per[c] : 1, end = aud_t0[c] + aud_n[c] * per * 4;
             if (t >= end) {
@@ -869,6 +893,9 @@ int main(int argc, char **argv)
             }
         }
     }
+    if (getenv("BT_AUDDBG"))
+        printf("audio: %u late stops (DMA on again too soon), %u interrupts enabled with an old one pending\n",
+               n_aud_late, n_aud_stale);
     if (wav) {                                      /* the WAV header: 16-bit stereo */
         unsigned int rate = WAV_RATE, bytes = wav_frames * 4;
         unsigned char h[44] = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,2,0,

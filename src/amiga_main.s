@@ -213,6 +213,17 @@ pv_size		rs.b	0
 
 ;------------------------------------------------------------------------------
 start:
+	bra.s	start2
+	cnop	0,4
+	dc.b	'BTGR'			; for tools/build_game.py (payload_sizes):
+	dc.l	bss_end-bss_start	; BSS,
+	dc.l	CHIPA_FAST		; chip area A in fast RAM mode,
+	dc.l	CHIPB_SIZE		; chip area B,
+	dc.l	SOUND_SIZE		; its sound part,
+	dc.l	FX_SIZE			; the effects' samples,
+	dc.l	FX_LITE			; ... without the optional ones,
+	dc.l	bss_end-start		; the end of it all
+start2:
 	lea	super(pc),a5
 	jsr	-30(a6)			; Exec Supervisor(): continue in supervisor mode
 super:
@@ -3030,12 +3041,6 @@ cop_wait:
 cop_wset:	dc.w	0
 cop_wrest:	dc.w	0
 coplist_ptr:		dc.l	0
-bss_size:		dc.l	bss_end-bss_start	; (for tools/build_game.py: BSS,
-			dc.l	CHIPA_FAST		; chip area A in fast RAM mode,
-			dc.l	CHIPB_SIZE		; chip area B,
-			dc.l	SOUND_SIZE		; its sound part,
-			dc.l	FX_SIZE			; the effects' samples,
-			dc.l	FX_LITE			; ... without the optional ones)
 fx_bank:		dc.l	0		; the effects' samples (no fast RAM), or 0
 trk_bank:		dc.l	0		; the music as notes (no fast RAM), or 0
 fx_read:		dc.l	0		; ... the bytes of them read
