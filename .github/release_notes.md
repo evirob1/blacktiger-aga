@@ -15,6 +15,14 @@ It runs on a stock A1200 (music and effects), better with fast RAM, and on a 680
 synthesised in real time. Read [TESTING.md](https://github.com/evirob1/blacktiger-aga/blob/main/TESTING.md)
 for the ROM set's files, the hardware, the controls and what to report.
 
+**New in v0.4**
+
+* Stock A1200: sound effects that take a channel from the music start cleanly
+  (their first moment could be lost, or come late).
+* Stock A1200: the music takes less of the CPU (about 3.5%, was about 5%).
+* Building from source works whatever the version of vasm (it could stop with
+  `KeyError: 'bss_size'`).
+
 **New in v0.3**
 
 * Music on a stock A1200: the arcade's tunes as notes on the Amiga's four
