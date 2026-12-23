@@ -130,11 +130,10 @@ trk_init:
 .ch	clr.w	8(a1)
 	lea	16(a1),a1
 	dbf	d0,.ch
-	movec	vbr,a0
 	lea	trk_aud(pc),a1
-	move.l	a1,$70(a0)
+	move.l	a1,$70.w
 	lea	trk_lev6(pc),a1
-	move.l	a1,$78(a0)
+	move.l	a1,$78.w
 	move.w	#$0780,INTREQ(a6)	; (their interrupts: as effects start)
 	move.b	#$7f,CIAB_ICR		; CIA-B: timer A only, continuous
 	tst.b	CIAB_ICR

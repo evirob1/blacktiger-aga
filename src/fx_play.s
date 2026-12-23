@@ -58,9 +58,8 @@ fx_init:
 	lea	16(a1),a1
 	lea	2*FX_CHUNK(a0),a0
 	dbf	d0,.ch
-	movec	vbr,a0
 	lea	fx_irq(pc),a1
-	move.l	a1,$70(a0)
+	move.l	a1,$70.w
 	move.w	#$0780,INTREQ(a6)
 	move.w	#$c080,INTENA(a6)	; channel 0's block interrupt
 	move.w	#$800f,DMACON(a6)

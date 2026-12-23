@@ -280,11 +280,11 @@ super:
 	beq.s	.cc
 	move.l	#$00008000,d0		; 68040: IE (bit 0 here is nothing: all off)
 .cc	movec	d0,cacr
-	movec	vbr,a0
 	lea	lev2(pc),a1
-	move.l	a1,$68(a0)
+	move.l	a1,$68.w		; (the vectors at 0, as at a floppy boot: the VBR
+					; is left alone, for WHDLoad)
 	lea	lev3(pc),a1
-	move.l	a1,$6c(a0)
+	move.l	a1,$6c.w
 	bclr	#1,CIAA_PRA		; the audio filter on (the power LED bright)
 	move.b	#$7f,CIAA_ICR		; keyboard: CIA-A serial port interrupt only
 	tst.b	CIAA_ICR

@@ -10,7 +10,7 @@
 ; chunk.
 ;
 ;   play_init    a0 = the output buffers (chip RAM, PLAY_BUFSIZE): tables,
-;                then audio DMA and its interrupt (level 4, via the VBR) running
+;                then audio DMA and its interrupt (level 4) running
 ;   play_irq     the level 4 interrupt handler
 ;
 ; The instrument bank (BANK_PATCHES records, then the samples) follows the
@@ -157,9 +157,8 @@ play_init:
 	lea	16(a1),a1
 	lea	2*CHUNK(a0),a0
 	dbf	d0,.ch
-	movec	vbr,a0
 	lea	play_irq(pc),a1
-	move.l	a1,$70(a0)
+	move.l	a1,$70.w
 	move.w	#$0780,INTREQ(a6)
 	move.w	#$c080,INTENA(a6)	; channel 0's block interrupt
 	move.w	#$800f,DMACON(a6)
